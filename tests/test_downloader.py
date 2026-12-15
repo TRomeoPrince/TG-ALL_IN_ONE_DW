@@ -5,11 +5,16 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from yt_dlp import YoutubeDL
 
-from bot.services.downloader import FileTooLargeError, _format_selector, download_media
+from bot.services.downloader import (
+    FileTooLargeError,
+    _format_selector,
+    _run_download,
+    download_media,
+)
 from bot.services.storage import temporary_download_dir
 
 
@@ -20,6 +25,22 @@ class DownloaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("filesize<=7500000", selector)
         self.assertIn("filesize_approx<=42500000", selector)
         self.assertIn("filesize_approx<=7500000", selector)
+        self.assertNotIn("ext=mp4", selector)
+        self.assertNotIn("ext=m4a", selector)
+
+        downloader = YoutubeDL({"quiet": True})
+        downloader.build_format_selector(selector)
+        downloader.close()
+
+    def test_audio_selector_prefers_audio_only_formats(self) -> None:
+        selector = _format_selector("audio", 50_000_000, False)
+        self.assertEqual(
+            selector,
+            "bestaudio[filesize<=50000000]/"
+            "bestaudio[filesize_approx<=50000000]/"
+            "best[filesize<=50000000]/"
+            "best[filesize_approx<=50000000]/best",
+        )
 
         downloader = YoutubeDL({"quiet": True})
         downloader.build_format_selector(selector)
@@ -33,6 +54,37 @@ class DownloaderTests(unittest.IsolatedAsyncioTestCase):
         downloader = YoutubeDL({"quiet": True})
         downloader.build_format_selector(selector)
         downloader.close()
+
+    def test_youtube_options_disable_color_and_select_clients(self) -> None:
+        for url, cookie_file, expected_clients in (
+            ("https://www.youtube.com/watch?v=example", None, ["android", "web"]),
+            ("https://youtu.be/example", "cookies.txt", ["web", "mweb"]),
+        ):
+            with self.subTest(cookie_file=cookie_file), tempfile.TemporaryDirectory() as root:
+                cookies_path = None
+                if cookie_file is not None:
+                    cookies_path = Path(root) / cookie_file
+                    cookies_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+                downloader = MagicMock()
+                downloader.__enter__.return_value = downloader
+                downloader.download.return_value = 0
+                with patch("bot.services.downloader.YoutubeDL", return_value=downloader) as factory:
+                    _run_download(
+                        url,
+                        Path(root),
+                        "video",
+                        50_000_000,
+                        cookies_path,
+                        None,
+                    )
+
+                options = factory.call_args.args[0]
+                self.assertTrue(options["nocolor"])
+                self.assertEqual(
+                    options["extractor_args"]["youtube"]["player_client"],
+                    expected_clients,
+                )
 
     async def test_rejects_output_over_the_configured_cap(self) -> None:
         def create_large_file(

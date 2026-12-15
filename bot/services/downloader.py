@@ -19,9 +19,13 @@ class FileTooLargeError(RuntimeError):
 
 
 def _format_selector(mode: DownloadMode, max_bytes: int, is_tiktok: bool) -> str:
-    bounded_best = f"best[filesize<={max_bytes}]/best[filesize_approx<={max_bytes}]/best"
     if mode == "audio":
-        return bounded_best
+        return (
+            f"bestaudio[filesize<={max_bytes}]/"
+            f"bestaudio[filesize_approx<={max_bytes}]/"
+            f"best[filesize<={max_bytes}]/"
+            f"best[filesize_approx<={max_bytes}]/best"
+        )
     if is_tiktok:
         return (
             f"best[format_id!*=download][filesize<={max_bytes}]/"
@@ -31,11 +35,9 @@ def _format_selector(mode: DownloadMode, max_bytes: int, is_tiktok: bool) -> str
     video_cap = int(max_bytes * 0.85)
     audio_cap = int(max_bytes * 0.15)
     return (
-        f"bestvideo[ext=mp4][filesize<={video_cap}]+bestaudio[ext=m4a][filesize<={audio_cap}]/"
-        f"bestvideo[ext=mp4][filesize_approx<={video_cap}]+"
-        f"bestaudio[ext=m4a][filesize_approx<={audio_cap}]/"
-        f"best[ext=mp4][filesize<={max_bytes}]/"
-        f"best[filesize<={max_bytes}]/best"
+        f"bestvideo[filesize<={video_cap}]+bestaudio[filesize<={audio_cap}]/"
+        f"bestvideo[filesize_approx<={video_cap}]+bestaudio[filesize_approx<={audio_cap}]/"
+        f"best[filesize<={max_bytes}]/best[filesize_approx<={max_bytes}]/best"
     )
 
 
@@ -57,6 +59,7 @@ def _run_download(
         "overwrites": True,
         "quiet": True,
         "no_warnings": False,
+        "nocolor": True,
         "retries": 3,
         "fragment_retries": 3,
         "progress_hooks": [progress_hook] if progress_hook is not None else [],
@@ -76,6 +79,14 @@ def _run_download(
     if is_tiktok:
         options["extractor_args"] = {
             "tiktok": {"api_hostname": ["api16-normal-c-useast1a.tiktokv.com"]}
+        }
+    if host == "youtube.com" or host.endswith(".youtube.com") or host == "youtu.be":
+        options["extractor_args"] = {
+            "youtube": {
+                "player_client": ["android", "web"]
+                if cookies_path is None
+                else ["web", "mweb"]
+            }
         }
     if cookies_path is not None:
         if not cookies_path.is_file():
