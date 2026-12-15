@@ -1,0 +1,140 @@
+"""Download action callbacks."""
+
+from __future__ import annotations
+
+import logging
+import secrets
+import time
+from collections import OrderedDict
+from html import escape
+from typing import Literal
+
+from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import CallbackQuery, FSInputFile, Message
+from yt_dlp.utils import DownloadError
+
+from bot.config import get_settings
+from bot.services.downloader import FileTooLargeError, download_media
+from bot.services.media_processor import MediaProcessingError, inspect_media
+from bot.services.storage import temporary_download_dir
+from bot.utils.progress import ThrottledProgress
+
+logger = logging.getLogger(__name__)
+router = Router(name="download_callbacks")
+
+_LINK_TTL_SECONDS = 60 * 60
+_MAX_STORED_LINKS = 10_000
+_links: OrderedDict[str, tuple[str, float]] = OrderedDict()
+
+
+def register_link(url: str) -> str:
+    """Store a URL briefly and return a compact token for Telegram callbacks."""
+    now = time.monotonic()
+    expired = [token for token, (_, expiry) in _links.items() if expiry <= now]
+    for token in expired:
+        del _links[token]
+
+    while len(_links) >= _MAX_STORED_LINKS:
+        _links.popitem(last=False)
+
+    token = secrets.token_urlsafe(9)
+    _links[token] = (url, now + _LINK_TTL_SECONDS)
+    return token
+
+
+def _consume_link(token: str) -> str | None:
+    stored = _links.pop(token, None)
+    if stored is None or stored[1] <= time.monotonic():
+        return None
+    return stored[0]
+
+
+@router.callback_query(F.data.startswith("download:"))
+async def download_callback(callback: CallbackQuery) -> None:
+    if not callback.data or not isinstance(callback.message, Message):
+        await callback.answer()
+        return
+
+    parts = callback.data.split(":")
+    if len(parts) != 3 or parts[2] not in {"video", "audio"}:
+        await callback.answer("This download button is invalid.", show_alert=True)
+        return
+
+    if parts[2] == "video":
+        mode: Literal["video", "audio"] = "video"
+    else:
+        mode = "audio"
+    url = _consume_link(parts[1])
+    if url is None:
+        await callback.answer(
+            "This link has expired. Send it again to start a new download.",
+            show_alert=True,
+        )
+        return
+
+    await callback.answer()
+    status_message = callback.message
+    settings = get_settings()
+    try:
+        await status_message.edit_text("Starting download…")
+        async with temporary_download_dir(settings.download_dir, callback.from_user.id) as work_dir:
+            media_path = await download_media(
+                url=url,
+                destination=work_dir,
+                mode=mode,
+                max_file_size_bytes=settings.max_file_size_bytes,
+                cookies_path=settings.cookies_path,
+                progress_hook=ThrottledProgress(status_message),
+            )
+            if media_path.stat().st_size > settings.max_file_size_bytes:
+                raise FileTooLargeError(
+                    f"The result exceeds the {settings.max_file_size_mb} MB upload limit."
+                )
+
+            info = await inspect_media(media_path, work_dir)
+            upload = FSInputFile(media_path)
+            if mode == "video":
+                thumbnail = (
+                    FSInputFile(info.thumbnail_path)
+                    if info.thumbnail_path is not None
+                    and info.thumbnail_path.stat().st_size <= 200_000
+                    else None
+                )
+                await callback.bot.send_video(
+                    chat_id=status_message.chat.id,
+                    video=upload,
+                    duration=info.duration,
+                    width=info.width,
+                    height=info.height,
+                    thumbnail=thumbnail,
+                    supports_streaming=True,
+                    caption="Downloaded media",
+                )
+            else:
+                await callback.bot.send_audio(
+                    chat_id=status_message.chat.id,
+                    audio=upload,
+                    duration=info.duration,
+                    title=media_path.stem[:64],
+                    caption="Downloaded audio",
+                )
+
+        await status_message.edit_text("Upload complete. Temporary files have been removed.")
+    except (
+        DownloadError,
+        FileTooLargeError,
+        FileNotFoundError,
+        MediaProcessingError,
+        OSError,
+        TelegramAPIError,
+        ValueError,
+    ) as error:
+        logger.exception("Download request failed for user %s", callback.from_user.id)
+        try:
+            await status_message.edit_text(
+                "Sorry, I couldn't complete that download: "
+                + escape(str(error)[:500])
+            )
+        except TelegramAPIError:
+            logger.exception("Could not update the failed-download status message")
