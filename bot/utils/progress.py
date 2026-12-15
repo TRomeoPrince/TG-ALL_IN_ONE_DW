@@ -28,6 +28,13 @@ class ThrottledProgress:
         self._interval = interval_seconds
         self._last_update = 0.0
         self._lock = threading.Lock()
+        self._closed = False
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def close(self) -> None:
+        """Prevent further progress edits from being scheduled."""
+        with self._lock:
+            self._closed = True
 
     def __call__(self, status: dict[str, object]) -> None:
         if status.get("status") != "downloading":
@@ -35,7 +42,7 @@ class ThrottledProgress:
 
         now = time.monotonic()
         with self._lock:
-            if now - self._last_update < self._interval:
+            if self._closed or now - self._last_update < self._interval:
                 return
             self._last_update = now
 
@@ -50,10 +57,15 @@ class ThrottledProgress:
             logger.warning("Skipped progress update because the event loop is closed")
 
     def _schedule_edit(self, text: str) -> None:
+        if self._closed:
+            return
         task = asyncio.create_task(self._edit(text))
-        task.add_done_callback(self._log_edit_failure)
+        self._tasks.add(task)
+        task.add_done_callback(self._finish_edit)
 
     async def _edit(self, text: str) -> None:
+        if self._closed:
+            return
         try:
             await self._message.edit_text(text)
         except TelegramRetryAfter as error:
@@ -61,6 +73,16 @@ class ThrottledProgress:
                 "Telegram rate-limited a progress update; skipping it for %s seconds",
                 error.retry_after,
             )
+
+    async def wait_for_pending(self) -> None:
+        """Wait for scheduled status edits so they cannot overwrite the final status."""
+        await asyncio.sleep(0)
+        while self._tasks:
+            await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+
+    def _finish_edit(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        self._log_edit_failure(task)
 
     @staticmethod
     def _log_edit_failure(task: asyncio.Task[None]) -> None:

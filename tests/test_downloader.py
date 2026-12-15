@@ -7,11 +7,33 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from bot.services.downloader import FileTooLargeError, download_media
+from yt_dlp import YoutubeDL
+
+from bot.services.downloader import FileTooLargeError, _format_selector, download_media
 from bot.services.storage import temporary_download_dir
 
 
 class DownloaderTests(unittest.IsolatedAsyncioTestCase):
+    def test_video_selector_splits_budget_and_accepts_approximate_sizes(self) -> None:
+        selector = _format_selector("video", 50_000_000, False)
+        self.assertIn("filesize<=42500000", selector)
+        self.assertIn("filesize<=7500000", selector)
+        self.assertIn("filesize_approx<=42500000", selector)
+        self.assertIn("filesize_approx<=7500000", selector)
+
+        downloader = YoutubeDL({"quiet": True})
+        downloader.build_format_selector(selector)
+        downloader.close()
+
+    def test_tiktok_selector_excludes_watermarked_download_formats(self) -> None:
+        selector = _format_selector("video", 50_000_000, True)
+        self.assertEqual(selector.count("format_id!*=download"), 3)
+        self.assertIn("filesize_approx<=50000000", selector)
+
+        downloader = YoutubeDL({"quiet": True})
+        downloader.build_format_selector(selector)
+        downloader.close()
+
     async def test_rejects_output_over_the_configured_cap(self) -> None:
         def create_large_file(
             url: str,

@@ -59,8 +59,9 @@ def sanitize_url(value: str) -> str:
 def extract_valid_url(text: str) -> str | None:
     """Return the first structurally valid URL found in a message."""
     for match in _URL_PATTERN.finditer(text):
+        candidate = match.group(0).partition("](")[0]
         try:
-            return sanitize_url(match.group(0))
+            return sanitize_url(candidate)
         except ValueError:
             continue
     return None

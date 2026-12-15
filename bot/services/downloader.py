@@ -23,10 +23,18 @@ def _format_selector(mode: DownloadMode, max_bytes: int, is_tiktok: bool) -> str
     if mode == "audio":
         return bounded_best
     if is_tiktok:
-        return f"best[format_id!*=download][filesize<={max_bytes}]/best[format_id!*=download]"
+        return (
+            f"best[format_id!*=download][filesize<={max_bytes}]/"
+            f"best[format_id!*=download][filesize_approx<={max_bytes}]/"
+            "best[format_id!*=download]"
+        )
+    video_cap = int(max_bytes * 0.85)
+    audio_cap = int(max_bytes * 0.15)
     return (
-        f"bestvideo[ext=mp4][filesize<={max_bytes}]+bestaudio[ext=m4a][filesize<={max_bytes}]"
-        f"/best[ext=mp4][filesize<={max_bytes}]/"
+        f"bestvideo[ext=mp4][filesize<={video_cap}]+bestaudio[ext=m4a][filesize<={audio_cap}]/"
+        f"bestvideo[ext=mp4][filesize_approx<={video_cap}]+"
+        f"bestaudio[ext=m4a][filesize_approx<={audio_cap}]/"
+        f"best[ext=mp4][filesize<={max_bytes}]/"
         f"best[filesize<={max_bytes}]/best"
     )
 
@@ -56,9 +64,6 @@ def _run_download(
 
     if mode == "video":
         options["merge_output_format"] = "mp4"
-        options["postprocessors"] = [
-            {"key": "FFmpegVideoConvertor", "preferedformat": "mp4"}
-        ]
     else:
         options["postprocessors"] = [
             {
@@ -79,8 +84,8 @@ def _run_download(
 
     with YoutubeDL(options) as downloader:
         result = downloader.download([url])
-    if result != 0:
-        raise DownloadError(f"yt-dlp exited with status {result}")
+        if result != 0:
+            raise DownloadError(f"yt-dlp exited with status {result}")
 
 
 async def download_media(

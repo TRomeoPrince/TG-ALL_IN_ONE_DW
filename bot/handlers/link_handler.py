@@ -11,12 +11,13 @@ from bot.utils.validators import extract_valid_url
 router = Router(name="links")
 
 
-@router.message(F.text & ~F.text.startswith("/"))
+@router.message(F.text | F.caption)
 async def handle_link(message: Message) -> None:
-    if not message.text:
+    text = message.text or message.caption
+    if not text:
         return
 
-    url = extract_valid_url(message.text)
+    url = extract_valid_url(text)
     if url is None:
         return
 
