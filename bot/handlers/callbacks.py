@@ -16,7 +16,11 @@ from yt_dlp.utils import DownloadError
 
 from bot.config import get_settings
 from bot.services.downloader import FileTooLargeError, download_media
-from bot.services.media_processor import MediaProcessingError, inspect_media
+from bot.services.media_processor import (
+    MediaProcessingError,
+    inspect_media,
+    split_video_if_needed,
+)
 from bot.services.storage import temporary_download_dir
 from bot.utils.progress import ThrottledProgress
 
@@ -101,29 +105,35 @@ async def download_callback(callback: CallbackQuery) -> None:
                     f"The result exceeds the {settings.max_file_size_mb} MB upload limit."
                 )
 
-            info = await inspect_media(media_path, work_dir)
-            upload = FSInputFile(media_path)
             if mode == "video":
-                thumbnail = (
-                    FSInputFile(info.thumbnail_path)
-                    if info.thumbnail_path is not None
-                    and info.thumbnail_path.stat().st_size <= 200_000
-                    else None
-                )
-                await callback.bot.send_video(
-                    chat_id=status_message.chat.id,
-                    video=upload,
-                    duration=info.duration,
-                    width=info.width,
-                    height=info.height,
-                    thumbnail=thumbnail,
-                    supports_streaming=True,
-                    caption="Downloaded media",
-                )
+                parts = await split_video_if_needed(media_path, work_dir)
+                for index, part in enumerate(parts, start=1):
+                    info = await inspect_media(part, work_dir)
+                    thumbnail = (
+                        FSInputFile(info.thumbnail_path)
+                        if info.thumbnail_path is not None
+                        and info.thumbnail_path.stat().st_size <= 200_000
+                        else None
+                    )
+                    await callback.bot.send_video(
+                        chat_id=status_message.chat.id,
+                        video=FSInputFile(part),
+                        duration=info.duration,
+                        width=info.width,
+                        height=info.height,
+                        thumbnail=thumbnail,
+                        supports_streaming=True,
+                        caption=(
+                            f"Part {index}/{len(parts)}"
+                            if len(parts) > 1
+                            else "Downloaded media"
+                        ),
+                    )
             else:
+                info = await inspect_media(media_path, work_dir)
                 await callback.bot.send_audio(
                     chat_id=status_message.chat.id,
-                    audio=upload,
+                    audio=FSInputFile(media_path),
                     duration=info.duration,
                     title=media_path.stem[:64],
                     caption="Downloaded audio",

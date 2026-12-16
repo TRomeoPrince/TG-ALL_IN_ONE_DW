@@ -21,19 +21,8 @@ class Settings(BaseSettings):
 
     bot_token: str = Field(min_length=1)
     max_file_size_mb: int = Field(default=2000, ge=1)
-    bot_api_url: str | None = None
     cookies_path: Path | None = None
     download_dir: Path = Path("downloads")
-
-    @field_validator("bot_api_url", mode="before")
-    @classmethod
-    def empty_bot_api_url_is_unset(cls, value: object) -> object:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            cleaned = value.strip().rstrip("/")
-            return cleaned or None
-        return value
 
     @field_validator("cookies_path", mode="before")
     @classmethod

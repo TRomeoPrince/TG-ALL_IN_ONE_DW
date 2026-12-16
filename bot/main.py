@@ -8,7 +8,6 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
-from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ParseMode
 
 from bot.config import get_settings
@@ -24,15 +23,9 @@ async def main() -> None:
     settings = get_settings()
     ensure_ffmpeg_available()
 
-    if settings.bot_api_url:
-        api_server = TelegramAPIServer.from_base(settings.bot_api_url, is_local=False)
-        session = AiohttpSession(api=api_server, timeout=600)
-    else:
-        session = AiohttpSession(timeout=600)
-
     bot = Bot(
         token=settings.bot_token,
-        session=session,
+        session=AiohttpSession(timeout=600),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dispatcher = Dispatcher()

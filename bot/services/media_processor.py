@@ -120,3 +120,73 @@ async def inspect_media(media_path: Path, work_dir: Path) -> MediaInfo:
         duration=duration,
         thumbnail_path=thumbnail_path,
     )
+
+
+async def split_video_if_needed(
+    media_path: Path,
+    work_dir: Path,
+    max_part_bytes: int = 48_000_000,
+) -> list[Path]:
+    """Split oversized video into losslessly remuxed-size parts for cloud uploads."""
+    media_size = media_path.stat().st_size
+    if media_size <= max_part_bytes:
+        return [media_path]
+    if max_part_bytes <= 0:
+        raise ValueError("max_part_bytes must be greater than zero.")
+
+    code, stdout, stderr = await _run_process(
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        str(media_path),
+    )
+    if code != 0:
+        raise MediaProcessingError(
+            f"ffprobe failed while preparing video split: "
+            f"{stderr.decode('utf-8', errors='replace').strip()}"
+        )
+
+    try:
+        probe: dict[str, Any] = json.loads(stdout)
+        duration = float(probe["format"]["duration"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise MediaProcessingError("ffprobe returned invalid video duration.") from error
+    if not math.isfinite(duration) or duration <= 0:
+        raise MediaProcessingError("ffprobe returned an invalid video duration.")
+
+    num_parts = math.ceil(media_size / (max_part_bytes * 0.90))
+    segment_seconds = max(10, math.ceil(duration / num_parts))
+    output_pattern = work_dir / "part_%03d.mp4"
+    split_code, _, split_stderr = await _run_process(
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(media_path),
+        "-c",
+        "copy",
+        "-map",
+        "0",
+        "-f",
+        "segment",
+        "-segment_time",
+        str(segment_seconds),
+        "-reset_timestamps",
+        "1",
+        str(output_pattern),
+    )
+    if split_code != 0:
+        raise MediaProcessingError(
+            "ffmpeg failed while splitting video: "
+            + split_stderr.decode("utf-8", errors="replace").strip()
+        )
+
+    parts = sorted(work_dir.glob("part_*.mp4"))
+    if not parts:
+        raise MediaProcessingError("ffmpeg completed without producing split video parts.")
+    return parts
