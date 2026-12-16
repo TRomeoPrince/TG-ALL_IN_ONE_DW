@@ -13,6 +13,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+TELEGRAM_SAFE_PART_BYTES = 48_000_000
+
 
 class MediaProcessingError(RuntimeError):
     """Raised when FFmpeg cannot inspect or prepare a media file."""
@@ -125,7 +127,7 @@ async def inspect_media(media_path: Path, work_dir: Path) -> MediaInfo:
 async def split_video_if_needed(
     media_path: Path,
     work_dir: Path,
-    max_part_bytes: int = 48_000_000,
+    max_part_bytes: int = TELEGRAM_SAFE_PART_BYTES,
 ) -> list[Path]:
     """Split oversized video into losslessly remuxed-size parts for cloud uploads."""
     media_size = media_path.stat().st_size

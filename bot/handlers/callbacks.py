@@ -7,6 +7,7 @@ import secrets
 import time
 from collections import OrderedDict
 from html import escape
+from pathlib import Path
 from typing import Literal
 
 from aiogram import F, Router
@@ -18,10 +19,11 @@ from bot.config import get_settings
 from bot.services.downloader import FileTooLargeError, download_media
 from bot.services.media_processor import (
     MediaProcessingError,
+    TELEGRAM_SAFE_PART_BYTES,
     inspect_media,
     split_video_if_needed,
 )
-from bot.services.storage import temporary_download_dir
+from bot.services.storage import save_to_local_downloads, temporary_download_dir
 from bot.utils.progress import ThrottledProgress
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,7 @@ async def download_callback(callback: CallbackQuery) -> None:
     status_message = callback.message
     settings = get_settings()
     progress = ThrottledProgress(status_message)
+    saved_path: Path | None = None
     try:
         await status_message.edit_text("Starting download…")
         async with temporary_download_dir(settings.download_dir, callback.from_user.id) as work_dir:
@@ -102,7 +105,13 @@ async def download_callback(callback: CallbackQuery) -> None:
 
             if media_path.stat().st_size > settings.max_file_size_bytes:
                 raise FileTooLargeError(
-                    f"The result exceeds the {settings.max_file_size_mb} MB upload limit."
+                    f"The result exceeds the {settings.max_file_size_mb} MB download limit."
+                )
+
+            if settings.local_save_dir is not None:
+                saved_path = await save_to_local_downloads(
+                    media_path,
+                    settings.local_save_dir,
                 )
 
             if mode == "video":
@@ -130,6 +139,11 @@ async def download_callback(callback: CallbackQuery) -> None:
                         ),
                     )
             else:
+                if media_path.stat().st_size > TELEGRAM_SAFE_PART_BYTES:
+                    raise FileTooLargeError(
+                        "The audio file exceeds Telegram's upload limit, "
+                        "but the full file was saved locally."
+                    )
                 info = await inspect_media(media_path, work_dir)
                 await callback.bot.send_audio(
                     chat_id=status_message.chat.id,
@@ -139,7 +153,13 @@ async def download_callback(callback: CallbackQuery) -> None:
                     caption="Downloaded audio",
                 )
 
-        await status_message.edit_text("Upload complete. Temporary files have been removed.")
+        if saved_path is not None:
+            await status_message.edit_text(
+                f"Upload complete. Saved full file to:\n"
+                f"<code>{escape(str(saved_path))}</code>"
+            )
+        else:
+            await status_message.edit_text("Upload complete. Temporary files have been removed.")
     except (
         DownloadError,
         FileTooLargeError,
@@ -153,9 +173,17 @@ async def download_callback(callback: CallbackQuery) -> None:
         await progress.wait_for_pending()
         logger.exception("Download request failed for user %s", callback.from_user.id)
         try:
-            await status_message.edit_text(
+            error_message = (
                 "Sorry, I couldn't complete that download: "
                 + escape(str(error)[:500])
+            )
+            if saved_path is not None:
+                error_message += (
+                    "\nFull file saved locally to:\n"
+                    f"<code>{escape(str(saved_path))}</code>"
+                )
+            await status_message.edit_text(
+                error_message
             )
         except TelegramAPIError:
             logger.exception("Could not update the failed-download status message")

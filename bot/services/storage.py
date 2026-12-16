@@ -1,4 +1,4 @@
-"""Isolated temporary download workspaces."""
+"""Temporary download workspaces and collision-safe permanent media copies."""
 
 from __future__ import annotations
 
@@ -38,6 +38,40 @@ def _remove_download_dir(work_dir: Path) -> None:
             error,
         )
         shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _copy_to_downloads_sync(source: Path, target_dir: Path) -> Path:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    destination = target_dir / source.name
+    counter = 1
+
+    while True:
+        try:
+            with destination.open("xb"):
+                pass
+        except FileExistsError:
+            destination = target_dir / f"{source.stem} ({counter}){source.suffix}"
+            counter += 1
+            continue
+
+        copied = False
+        try:
+            shutil.copy2(source, destination)
+            copied = True
+            return destination
+        finally:
+            if not copied:
+                destination.unlink(missing_ok=True)
+
+
+async def save_to_local_downloads(source: Path, target_dir: Path) -> Path:
+    """Copy a completed media file without overwriting existing Downloads files."""
+    worker = asyncio.create_task(asyncio.to_thread(_copy_to_downloads_sync, source, target_dir))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await asyncio.shield(worker)
+        raise
 
 
 @asynccontextmanager

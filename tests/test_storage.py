@@ -1,15 +1,36 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-from bot.services.storage import temporary_download_dir
+from bot.services.storage import save_to_local_downloads, temporary_download_dir
 
 
 class StorageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_download_copy_preserves_existing_files_and_uses_suffixes(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            source = root_path / "episode.mp4"
+            source.write_bytes(b"full video")
+            downloads_dir = root_path / "Downloads"
+            downloads_dir.mkdir()
+            existing = downloads_dir / source.name
+            existing.write_bytes(b"existing file")
+
+            first, second = await asyncio.gather(
+                save_to_local_downloads(source, downloads_dir),
+                save_to_local_downloads(source, downloads_dir),
+            )
+
+            self.assertEqual({first.name, second.name}, {"episode (1).mp4", "episode (2).mp4"})
+            self.assertEqual(existing.read_bytes(), b"existing file")
+            self.assertEqual(first.read_bytes(), b"full video")
+            self.assertEqual(second.read_bytes(), b"full video")
+
     async def test_cleanup_retries_file_lock_then_falls_back_without_raising(self) -> None:
         original_rmtree = shutil.rmtree
         attempts = 0

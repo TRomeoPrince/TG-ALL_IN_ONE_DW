@@ -43,9 +43,12 @@ bypass DRM or access controls.
 | `MAX_FILE_SIZE_MB` | `2000` | Maximum downloaded media size before oversized videos are split |
 | `COOKIES_PATH` | Unset | Optional yt-dlp cookies file |
 | `DOWNLOAD_DIR` | `downloads` | Base directory for temporary request folders |
+| `LOCAL_SAVE_DIR` | `~/Downloads` | Directory for permanent copies of completed downloads; blank disables saving |
 
 Every request gets its own `<user_id>_<uuid>` directory. It is removed in a
 `finally` cleanup immediately after the Telegram upload succeeds or fails.
+The complete, unsplit media file is also copied to `LOCAL_SAVE_DIR` before
+upload; existing files are preserved by adding a numbered suffix when needed.
 Downloads over the configured size limit are rejected. HLS downloads use
 parallel fragments and are remuxed to MP4. Videos larger than 48 MB are split
 losslessly into sequential parts for the public Bot API's upload limit. MP3
