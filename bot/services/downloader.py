@@ -49,8 +49,11 @@ def _run_download(
     cookies_path: Path | None,
     progress_hook: ProgressHook | None,
 ) -> None:
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    parsed_url = urlsplit(url)
+    host = (parsed_url.hostname or "").lower().rstrip(".")
     is_tiktok = host == "tiktok.com" or host.endswith(".tiktok.com")
+    is_youtube = host in {"youtube.com", "youtu.be"} or host.endswith(".youtube.com")
+    is_m3u8 = parsed_url.path.lower().endswith(".m3u8") or ".m3u8" in url.lower()
     options: dict[str, object] = {
         "format": _format_selector(mode, max_file_size_bytes, is_tiktok),
         "outtmpl": str(destination / "%(id)s.%(ext)s"),
@@ -67,6 +70,9 @@ def _run_download(
 
     if mode == "video":
         options["merge_output_format"] = "mp4"
+        options["postprocessors"] = [
+            {"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}
+        ]
     else:
         options["postprocessors"] = [
             {
@@ -76,11 +82,24 @@ def _run_download(
             }
         ]
 
+    if is_m3u8:
+        options["concurrent_fragment_downloads"] = 8
+        options["hls_prefer_native"] = True
+        if parsed_url.scheme and parsed_url.netloc:
+            options["http_headers"] = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Referer": f"{parsed_url.scheme}://{parsed_url.netloc}/",
+            }
+
     if is_tiktok:
         options["extractor_args"] = {
             "tiktok": {"api_hostname": ["api16-normal-c-useast1a.tiktokv.com"]}
         }
-    if host == "youtube.com" or host.endswith(".youtube.com") or host == "youtu.be":
+    elif is_youtube:
         options["extractor_args"] = {
             "youtube": {
                 "player_client": ["android", "web"]

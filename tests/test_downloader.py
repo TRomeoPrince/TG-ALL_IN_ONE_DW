@@ -86,6 +86,46 @@ class DownloaderTests(unittest.IsolatedAsyncioTestCase):
                     expected_clients,
                 )
 
+    def test_m3u8_configures_concurrent_hls_headers_and_mp4_remuxer(self) -> None:
+        captured_options: dict[str, object] = {}
+
+        class FakeYoutubeDL:
+            def __init__(self, options: dict[str, object]) -> None:
+                captured_options.update(options)
+
+            def __enter__(self) -> FakeYoutubeDL:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def download(self, urls: list[str]) -> int:
+                return 0
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("bot.services.downloader.YoutubeDL", FakeYoutubeDL):
+                _run_download(
+                    "https://cdn.example.com/hls/episode/master.m3u8?token=test",
+                    Path(root),
+                    "video",
+                    2_000_000_000,
+                    None,
+                    None,
+                )
+
+        self.assertEqual(captured_options["concurrent_fragment_downloads"], 8)
+        self.assertTrue(captured_options["hls_prefer_native"])
+        self.assertEqual(captured_options["merge_output_format"], "mp4")
+        self.assertEqual(
+            captured_options["postprocessors"],
+            [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
+        )
+        headers = captured_options["http_headers"]
+        self.assertIsInstance(headers, dict)
+        self.assertEqual(headers["Referer"], "https://cdn.example.com/")
+        self.assertIn("User-Agent", headers)
+        self.assertTrue(captured_options["nocolor"])
+
     async def test_rejects_output_over_the_configured_cap(self) -> None:
         def create_large_file(
             url: str,
